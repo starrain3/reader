@@ -3,7 +3,7 @@
  * 負責跨書源線上搜尋、小說詳情查看、加入書架與立即閱讀
  */
 
-import { searchBooks, getBookDetailAndChapters } from '../services/sourceEngine.js';
+import { searchBooks, getBookDetailAndChapters, generateBookId } from '../services/sourceEngine.js';
 import { getAllSources, saveBook, getBook } from '../db/index.js';
 import { readerView } from './readerView.js';
 import { bookshelfView } from './bookshelfView.js';
@@ -147,9 +147,9 @@ class SearchViewController {
         btn.textContent = '加入中...';
         btn.disabled = true;
         try {
-          await this.addBookToShelf(bookUrl, sourceId);
+          const { isExisting } = await this.addBookToShelf(bookUrl, sourceId, btn);
           btn.textContent = '✓ 已在書架';
-          showToast('成功加入書架！');
+          showToast(isExisting ? '此書已在書架中！' : '成功加入書架！');
         } catch (err) {
           btn.textContent = '＋加入書架';
           btn.disabled = false;
@@ -166,21 +166,38 @@ class SearchViewController {
         btn.textContent = '載入中...';
         btn.disabled = true;
         try {
-          const book = await this.addBookToShelf(bookUrl, sourceId);
-          readerView.openBook(book.id, 0);
+          const { book, isExisting } = await this.addBookToShelf(bookUrl, sourceId, btn);
+          const addBtn = btn.closest('.search-item-actions')?.querySelector('.btn-add-shelf');
+          if (addBtn) {
+            addBtn.textContent = '✓ 已在書架';
+            addBtn.disabled = true;
+          }
+          // 若原本已在書架上，傳入 null 以保留上次閱讀進度；新書才從第一章開始
+          readerView.openBook(book.id, isExisting ? null : 0);
         } catch (err) {
           btn.textContent = '立即閱讀';
           btn.disabled = false;
           showToast(`開啟失敗: ${err.message}`);
+        } finally {
+          btn.textContent = '立即閱讀';
+          btn.disabled = false;
         }
       });
     });
   }
 
-  async addBookToShelf(bookUrl, sourceId) {
+  async addBookToShelf(bookUrl, sourceId, sourceBtn = null) {
     const sources = await getAllSources();
     const source = sources.find((s) => s.id === sourceId);
     if (!source) throw new Error('書源不存在');
+
+    const bookId = generateBookId(source.id, bookUrl);
+
+    // 先檢查是否已存在（已存在就不用重新爬目錄，直接回傳並保留進度）
+    const existing = await getBook(bookId);
+    if (existing) {
+      return { book: existing, isExisting: true };
+    }
 
     showToast('正在解析小說目錄大綱...');
     const detail = await getBookDetailAndChapters(bookUrl, source);
@@ -189,17 +206,8 @@ class SearchViewController {
       throw new Error('未成功解析到章節目錄，請更換書源');
     }
 
-    const bookId = `${source.id}_${btoa(encodeURIComponent(bookUrl)).substring(0, 16)}`;
-
-    // 檢查若已存在
-    const existing = await getBook(bookId);
-    if (existing) {
-      return existing;
-    }
-
     // 取得書籍名稱
-    const matchedItem = this.resultsContainer.querySelector(`[data-url="${encodeURIComponent(bookUrl)}"]`);
-    const cardEl = matchedItem?.closest('.search-item');
+    const cardEl = sourceBtn?.closest('.search-item') || this.resultsContainer.querySelector(`[data-url="${encodeURIComponent(bookUrl)}"]`)?.closest('.search-item');
     const title = cardEl?.querySelector('.search-item-title')?.textContent || '未知小說';
     const author = cardEl?.querySelector('.search-item-author')?.textContent.split('·')[0].trim() || '未知作者';
 
@@ -224,7 +232,7 @@ class SearchViewController {
 
     await saveBook(newBook);
     bookshelfView.render();
-    return newBook;
+    return { book: newBook, isExisting: false };
   }
 }
 

@@ -62,6 +62,24 @@ export async function initDefaultSources() {
 }
 
 /**
+ * 依據書源 ID 與書籍網址產生穩定且低碰撞的唯一 bookId
+ * （避免舊版 btoa(encodeURIComponent(url)).substring(0, 16) 只取到 https:// 前綴導致同書源所有書籍 ID 相同）
+ */
+export function generateBookId(sourceId, bookUrl) {
+  const str = String(bookUrl || '');
+  let h1 = 0x811c9dc5; // FNV-1a 32-bit
+  let h2 = 5381;       // DJB2 32-bit
+  for (let i = 0; i < str.length; i++) {
+    const ch = str.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 = Math.imul(h2, 33) ^ ch;
+  }
+  const hash = `${(h1 >>> 0).toString(36)}_${(h2 >>> 0).toString(36)}_${str.length.toString(36)}`;
+  return `${sourceId}_${hash}`;
+}
+
+/**
  * 輔助：安全將相對網址轉為完整網址
  */
 function resolveUrl(href, base) {
@@ -133,7 +151,7 @@ export async function searchBooks(keyword, specificSourceId = null) {
         }
 
         results.push({
-          id: `${source.id}_${btoa(encodeURIComponent(searchUrl)).substring(0, 16)}`,
+          id: generateBookId(source.id, searchUrl),
           title: h1,
           author,
           cover,
@@ -176,7 +194,7 @@ export async function searchBooks(keyword, specificSourceId = null) {
 
         if (title && bookUrl && !isInvalidUrl) {
           results.push({
-            id: `${source.id}_${btoa(encodeURIComponent(bookUrl)).substring(0, 16)}`,
+            id: generateBookId(source.id, bookUrl),
             title,
             author,
             cover,
